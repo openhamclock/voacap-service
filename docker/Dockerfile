@@ -53,6 +53,7 @@ LABEL org.opencontainers.image.source="https://github.com/your-org/open-hamclock
 
 COPY docker/package-list.txt /app/
 RUN apt update && \
+    apt upgrade -y && \
     apt install -y --no-install-recommends $(grep -v '^#' /app/package-list.txt) && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
