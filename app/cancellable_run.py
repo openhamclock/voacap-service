@@ -70,14 +70,23 @@ def _client_gone(fd: int) -> bool:
 
     # fd is readable. Either there's a request body (we don't expect one for
     # GETs) or the peer closed. Peek without consuming.
+    #
+    # The temporary socket object must be detach()ed: otherwise it closes
+    # uWSGI's connection fd when it is garbage-collected. A closed fd number
+    # can then be reused by another open() in the same process (e.g. a slot
+    # lock file in the other uWSGI thread), and uWSGI's own close() at the
+    # end of this request would silently drop that lock.
+    s = socket.socket(fileno=fd)
     try:
-        data = socket.socket(fileno=fd).recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+        data = s.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
     except BlockingIOError:
         return False
     except OSError as e:
         if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK):
             return False
         return True
+    finally:
+        s.detach()
     # Empty peek == orderly close.
     return len(data) == 0
 

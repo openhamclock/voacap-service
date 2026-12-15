@@ -8,8 +8,9 @@
 
 set -e
 
-# Create runtime directories
-mkdir -p /run/uwsgi /run/nginx
+# Create runtime directories (voacap-slots holds the slot_gate.py lock files)
+mkdir -p /run/uwsgi /run/nginx /run/voacap-slots
+chmod 1777 /run/voacap-slots
 
 # Patch VOACAP version file to use IONCAP absorption model (I not W).
 # This is required for calibration against CSI reference output.
@@ -35,6 +36,22 @@ if [ ! -d /app/static/rate_limit ] || [ -z "$(ls -A /app/static/rate_limit 2>/de
     python3 /app/generate_watermark_images.py /app/static/rate_limit || true
 fi
 
+# Concurrency settings (defaults: 4 running, up to 4 more waiting up to 3 s).
+#   VOACAP_MAX_CONCURRENT  - VOACAP map calculations at once (slot_gate.py)
+#   VOACAP_QUEUE_DEPTH     - extra map requests nginx lets in to wait for a slot
+#   VOACAP_QUEUE_WAIT_SECS - longest wait for a slot before the watermark map
+# Rollback to the old instant-reject behaviour without a rebuild:
+#   VOACAP_QUEUE_DEPTH=0 VOACAP_QUEUE_WAIT_SECS=0
+# Keep MAX_CONCURRENT + QUEUE_DEPTH well under uWSGI's processes x threads
+# (8 x 2 = 16) so fallback maps and band conditions always find a worker.
+VOACAP_MAX_CONCURRENT="${VOACAP_MAX_CONCURRENT:-4}"
+VOACAP_QUEUE_DEPTH="${VOACAP_QUEUE_DEPTH:-4}"
+export VOACAP_MAX_CONCURRENT VOACAP_QUEUE_DEPTH
+export VOACAP_QUEUE_WAIT_SECS="${VOACAP_QUEUE_WAIT_SECS:-3}"
+NGINX_MAP_CONNS=$((VOACAP_MAX_CONCURRENT + VOACAP_QUEUE_DEPTH))
+echo "voacap-service: ${VOACAP_MAX_CONCURRENT} concurrent VOACAP maps, ${VOACAP_QUEUE_DEPTH} may wait up to ${VOACAP_QUEUE_WAIT_SECS}s (nginx limit_conn ${NGINX_MAP_CONNS})"
+sed -i -E "s/limit_conn global_conns [0-9]+;/limit_conn global_conns ${NGINX_MAP_CONNS};/" /app/nginx.conf
+
 # Start uWSGI in background
 echo "voacap-service: Starting uWSGI..."
 uwsgi --ini /app/uwsgi.ini &
@@ -50,11 +67,6 @@ if [ ! -S /run/uwsgi/voacap.sock ]; then
     echo "voacap-service: ERROR: uWSGI socket did not appear"
     exit 1
 fi
-
-# Configure maximum concurrent VOACAP calculations in nginx (default: 4)
-VOACAP_MAX_CONCURRENT="${VOACAP_MAX_CONCURRENT:-4}"
-echo "voacap-service: Setting max concurrent VOACAP calculations to ${VOACAP_MAX_CONCURRENT}..."
-sed -i -E "s/limit_conn global_conns [0-9]+;/limit_conn global_conns ${VOACAP_MAX_CONCURRENT};/" /app/nginx.conf
 
 echo "voacap-service: Starting nginx..."
 exec nginx -c /app/nginx.conf -g "daemon off;"
