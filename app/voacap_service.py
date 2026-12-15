@@ -19,7 +19,9 @@ isotropic antennas. Empirically matched against CSI reference output.
 import os
 import re
 import math
+import time
 import uuid
+import fcntl
 import shutil
 import subprocess
 import tempfile
@@ -49,6 +51,12 @@ from antenna_lookup import lookup_antenna
 # ---------------------------------------------------------------------------
 VOACAP_BIN  = os.environ.get("VOACAP_BIN",  "voacapl")
 VOACAP_AREA = os.environ.get("VOACAP_AREA", "/opt/voacapl/itshfbc")
+MAX_CONCURRENT = max(1, int(os.environ.get("VOACAP_MAX_CONCURRENT", "4")))
+QUEUE_WAIT_SEC = max(0.0, float(os.environ.get("VOACAP_QUEUE_WAIT_SEC", "3.0")))
+VOACAP_LOCK_DIR = os.environ.get(
+    "VOACAP_LOCK_DIR",
+    "/run/uwsgi" if (os.path.isdir("/run/uwsgi") and os.access("/run/uwsgi", os.W_OK)) else tempfile.gettempdir(),
+)
 
 # import area_map after basicConfig but before any use of logging
 # Area map module (VOAAREA METHOD 130 native mode)
@@ -333,6 +341,27 @@ def zero_output(pow_w: float, mode_label: str, toa: float, path: int, ssn: float
     return format_output(rel, pow_w, mode_label, toa, path, ssn)
 
 
+def _try_acquire_voacap_slot(timeout_s: float) -> int | None:
+    """Acquire one of MAX_CONCURRENT cross-process/thread VOACAP slots, or return None on timeout."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        for i in range(MAX_CONCURRENT):
+            # flock binds to the open file description, so os.open() per attempt works across processes and threads.
+            fd = os.open(os.path.join(VOACAP_LOCK_DIR, f"voacap_slot_{i}.lock"), os.O_CREAT | os.O_RDWR, 0o660)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return fd
+            except BlockingIOError:
+                os.close(fd)
+            except Exception:
+                os.close(fd)
+                raise
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(0.1, remaining))
+
+
 # ---------------------------------------------------------------------------
 # WSGI application entry point — routes requests to the correct handler
 # ---------------------------------------------------------------------------
@@ -353,7 +382,16 @@ def application(environ, start_response):
                 "/ham/HamClock/fetchVOACAP-TOA.pl",
                 "/fetchVOACAP-MUF.pl",
                 "/ham/HamClock/fetchVOACAP-MUF.pl"):
-        return handle_area_request(params, start_response, environ)
+        slot_fd = _try_acquire_voacap_slot(QUEUE_WAIT_SEC)
+        if slot_fd is None:
+            log.warning("APP - all %d VOACAP slots busy after %.1fs, serving watermark map",
+                        MAX_CONCURRENT, QUEUE_WAIT_SEC)
+            return handle_rate_limit_request(params, start_response, environ)
+        try:
+            return handle_area_request(params, start_response, environ)
+        finally:
+            fcntl.flock(slot_fd, fcntl.LOCK_UN)
+            os.close(slot_fd)
 
     if path in ("/fetchVOACAPcapability.pl"):
         return _handle_compatibility_request(params, start_response)
