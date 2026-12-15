@@ -54,6 +54,16 @@ VOACAP_AREA = os.environ.get("VOACAP_AREA", "/opt/voacapl/itshfbc")
 # Area map module (VOAAREA METHOD 130 native mode)
 from area_map import handle_area_request
 from rate_limit_map import handle_rate_limit_request
+from slot_gate import VoacapSlot, metric_inc, stats_snapshot
+
+MAP_PATHS = (
+    "/fetchVOACAPArea.pl",
+    "/ham/HamClock/fetchVOACAPArea.pl",
+    "/fetchVOACAP-TOA.pl",
+    "/ham/HamClock/fetchVOACAP-TOA.pl",
+    "/fetchVOACAP-MUF.pl",
+    "/ham/HamClock/fetchVOACAP-MUF.pl",
+)
 # HamClock 9 bands (MHz) — 50 MHz included; VOACAP HF model returns 0 for it
 BANDS_MHZ = [3.75, 5.36, 7.15, 10.13, 14.18, 18.12, 21.23, 24.94, 28.85]
 
@@ -344,21 +354,73 @@ def application(environ, start_response):
 
     if environ.get("HTTP_X_RATE_LIMITED") == "1":
         log.warning("APP - request rate limited by nginx, serving watermark map")
+        metric_inc("voacap.nginx_limited")
         return handle_rate_limit_request(params, start_response, environ)
 
+    if path == "/stats":
+        return _handle_stats(start_response)
+
     # VOAAREA single-frequency coverage map (CSI-compatible endpoint)
-    if path in ("/fetchVOACAPArea.pl",
-                "/ham/HamClock/fetchVOACAPArea.pl",
-                "/fetchVOACAP-TOA.pl",
-                "/ham/HamClock/fetchVOACAP-TOA.pl",
-                "/fetchVOACAP-MUF.pl",
-                "/ham/HamClock/fetchVOACAP-MUF.pl"):
-        return handle_area_request(params, start_response, environ)
+    if path in MAP_PATHS:
+        return _handle_map_with_slot(params, start_response, environ)
 
     if path in ("/fetchVOACAPcapability.pl"):
         return _handle_compatibility_request(params, start_response)
     # Fall through to band conditions handler
     return _handle_band_conditions(params, start_response, environ)
+
+def _add_header(start_response, name, value):
+    def _sr(status, headers, exc_info=None):
+        return start_response(status, list(headers) + [(name, value)], exc_info)
+    return _sr
+
+
+def _handle_map_with_slot(params, start_response, environ):
+    """Run a VOACAP map only while holding one of VOACAP_MAX_CONCURRENT slots.
+
+    Waits up to VOACAP_QUEUE_WAIT_SECS for a slot, then falls back to the
+    watermark map (in-process, no second trip through nginx)."""
+    slot = VoacapSlot(environ)
+    try:
+        got = slot.acquire()
+    except ClientDisconnected:
+        metric_inc("voacap.client_gone")
+        log.info("GATE client left after %.2fs in queue; nothing run", slot.waited)
+        msg = b"client disconnected\n"
+        start_response("499 Client Closed Request",
+                       [("Content-Type", "text/plain"), ("Content-Length", str(len(msg)))])
+        return [msg]
+
+    wait_ms = int(slot.waited * 1000)
+    sr = _add_header(start_response, "X-VOACAP-Queue-Wait-Ms", str(wait_ms))
+
+    if not got:
+        metric_inc("voacap.queue_timeout")
+        log.warning("GATE no slot after %.2fs, serving watermark map", slot.waited)
+        return handle_rate_limit_request(params, sr, environ)
+
+    try:
+        if slot.queued:
+            metric_inc("voacap.map_queued")
+            metric_inc("voacap.queue_wait_ms", wait_ms)
+            log.info("GATE slot %s after %.2fs in queue", slot.slot, slot.waited)
+        else:
+            metric_inc("voacap.map_immediate")
+        return handle_area_request(params, sr, environ)
+    finally:
+        slot.release()
+
+
+def _handle_stats(start_response):
+    import json
+    body = (json.dumps(stats_snapshot(), sort_keys=True) + "\n").encode()
+    start_response("200 OK", [
+        ("Content-Type", "application/json"),
+        ("Content-Length", str(len(body))),
+        ("Cache-Control", "no-store"),
+    ])
+    return [body]
+
 
 def _handle_compatibility_request(params, start_response):
 

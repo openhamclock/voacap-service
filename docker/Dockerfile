@@ -68,6 +68,7 @@ COPY app/hamclock_ua.py              /app/hamclock_ua.py
 COPY app/antenna_data.py             /app/antenna_data.py
 COPY app/antenna_lookup.py           /app/antenna_lookup.py
 COPY app/cancellable_run.py          /app/cancellable_run.py
+COPY app/slot_gate.py                /app/slot_gate.py
 COPY app/generate_watermark_images.py /app/generate_watermark_images.py
 COPY app/rate_limit_map.py           /app/rate_limit_map.py
 COPY app/uwsgi.ini                   /app/uwsgi.ini

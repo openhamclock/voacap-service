@@ -11,7 +11,9 @@ services:
     restart: unless-stopped
     environment:
       LOG_LEVEL: INFO
-      VOACAP_MAX_CONCURRENT: "4"
+      VOACAP_MAX_CONCURRENT: "4"     # VOACAP maps running at once (= physical cores)
+      VOACAP_QUEUE_DEPTH: "4"        # extra map requests allowed to wait for a slot
+      VOACAP_QUEUE_WAIT_SECS: "3"    # longest wait before serving the watermark map
     ports:
       - "8080:8080"
     shm_size: "64mb"    # /dev/shm for fast VOACAP temp files
