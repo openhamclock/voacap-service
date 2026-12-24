@@ -1073,8 +1073,8 @@ def handle_area_request(params, start_response, environ={}):
     else:
         map_type = "REL"
 
-    log.info("AreaMap(%s): %d/%02d UTC=%02d TX=(%.4f,%.4f) %.3fMHz %s SSN=%.0f ANTDEDXCONTROL=%d ANTDEINDEX=%d ANTDXINDEX=%d ANTDEAZ=%.1f ANTDXAZ=%.1f %dx%d",
-             map_type, year, month, utc, txlat, txlng, mhz, mode_label, ssn, ant_dedx_control, ant_de_index, ant_dx_index, ant_de_az, ant_dx_az, width, height)
+    log.info("AreaMap(%s): %d/%02d UTC=%02d %.3fMHz %s SSN=%.0f ANTDEDXCONTROL=%d ANTDEINDEX=%d ANTDXINDEX=%d ANTDEAZ=%.1f ANTDXAZ=%.1f %dx%d",
+             map_type, year, month, utc, mhz, mode_label, ssn, ant_dedx_control, ant_de_index, ant_dx_index, ant_de_az, ant_dx_az, width, height)
 
     import time as _time
     t0 = _time.time()
