@@ -671,9 +671,9 @@ def _handle_band_conditions(params, start_response, environ=None):
     pow_kw = pow_w / 1000.0
 
     log.info(
-        "Request: %dY %dM TX=%.2f,%.2f RX=%.2f,%.2f PATH=%d POW=%.0fW "
+        "Request: %dY %dM PATH=%d POW=%.0fW "
         "MODE=%s(RSN=%.1f) TOA=%.1f SSN=%.1f ANTDEDXCONTROL=%d ANTDEINDEX=%d ANTDXINDEX=%d ANTDEAZ=%.1f ANTDXAZ=%.1f",
-        year, month, txlat, txlng, rxlat, rxlng, path, pow_w,
+        year, month, path, pow_w,
         mode_label, rsn, toa, ssn, ant_dedx_control, ant_de_index, ant_dx_index, ant_de_az, ant_dx_az
     )
 
