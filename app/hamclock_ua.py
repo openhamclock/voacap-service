@@ -57,7 +57,7 @@ class HamClockUA:
 
     def __str__(self):
         if not self.is_hamclock:
-            return f"HamClockUA(not HamClock, raw={self.raw!r})"
+            return "HamClockUA(not HamClock)"
         return f"HamClockUA(platform={self.platform}, version={self.version})"
 
 
